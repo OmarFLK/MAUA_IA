@@ -90,6 +90,10 @@ async def lifespan(_: FastAPI):
             cleanup_task.cancel()
             with suppress(asyncio.CancelledError):
                 await cleanup_task
+        from backend.semantic_rag import close_rag
+        from backend.cache import close_cache
+        await close_rag()
+        await close_cache()
         await database.close_database()
 
 
@@ -127,6 +131,7 @@ def configuration_error() -> JSONResponse:
 
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
+    from backend.semantic_rag import rag_available
     return {
         "status": "ok",
         "configured": settings.configured,
@@ -134,19 +139,23 @@ async def health() -> dict[str, Any]:
         "model": settings.baro_model,
         "supports_thinking": settings.baro_supports_thinking,
         "analytics_ready": settings.semob_database_file.is_file(),
-        "rag_ready": settings.semob_rag_file.is_file(),
+        "rag_ready": await rag_available(),
         "history_retention_days": settings.semob_memory_retention_days,
     }
 
 
 @app.get("/api/ready")
 async def readiness() -> JSONResponse:
-    ready = await database.check_database()
+    from backend.semantic_rag import rag_available
+    database_ready = await database.check_database()
+    semantic_ready = settings.rag_backend != 'pgvector' or await rag_available()
+    ready = database_ready and semantic_ready
     return JSONResponse(
         status_code=200 if ready else 503,
         content={
             "status": "ready" if ready else "not_ready",
-            "database_ready": ready,
+            "database_ready": database_ready,
+            "semantic_ready": semantic_ready,
             "ai_configured": settings.configured,
         },
     )

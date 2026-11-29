@@ -1,0 +1,2 @@
+-r requirements-api.txt
+fastembed==0.7.4

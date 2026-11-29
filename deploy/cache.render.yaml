@@ -1,0 +1,10 @@
+# Optional Blueprint. Confirm the region matches both existing API services
+# before applying; this file is not the default render.yaml.
+services:
+  - type: keyvalue
+    name: semob-maua-cache
+    plan: free
+    region: oregon
+    maxmemoryPolicy: allkeys-lru
+    persistenceMode: "off"
+    ipAllowList: []

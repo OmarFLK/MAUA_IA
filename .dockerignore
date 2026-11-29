@@ -20,5 +20,6 @@ data/exports
 data/training
 data/finetuning
 artifacts
+models
 tests
 docs

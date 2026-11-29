@@ -24,4 +24,5 @@ data/metadata/
 data/exports/
 data/training/
 artifacts/
+models/
 docs/DATA_AUDIT.md

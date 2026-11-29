@@ -127,8 +127,10 @@ async def integration_user(external_id: str) -> User:
 
 @router.get("/status", dependencies=[Depends(require_integration_key)])
 async def integration_status() -> dict[str, Any]:
-    ready = database.database_ready and settings.semob_rag_file.is_file() and settings.semob_database_file.is_file()
-    return {"configured": ready and settings.configured, "assistant": "cmob", "rag_ready": settings.semob_rag_file.is_file(), "analytics_ready": settings.semob_database_file.is_file()}
+    from backend.semantic_rag import rag_available
+    rag_ready = await rag_available()
+    ready = database.database_ready and rag_ready and settings.semob_database_file.is_file()
+    return {"configured": ready and settings.configured, "assistant": "cmob", "rag_ready": rag_ready, "analytics_ready": settings.semob_database_file.is_file()}
 
 
 @router.post("/chat", response_model=IntegrationChatResponse, dependencies=[Depends(require_integration_key)])
@@ -136,7 +138,9 @@ async def integration_chat(payload: IntegrationChatRequest) -> IntegrationChatRe
     # Import at request time to keep the shared pipeline's module graph acyclic.
     from backend import main
 
-    if not database.database_ready or not settings.semob_rag_file.is_file() or not settings.semob_database_file.is_file():
+    # Readiness is checked inside retrieval after the scope guardrail. A blocked
+    # message must not query the vector store or load the embedding model.
+    if not database.database_ready or not settings.semob_database_file.is_file():
         raise HTTPException(503, "A base RAG ou analítica da IA não está disponível.")
     owner = hashlib.sha256(payload.user_id.encode()).hexdigest()
     _check_rate(owner)

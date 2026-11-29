@@ -1,0 +1,27 @@
+# Optional local additions: docker compose -f docker-compose.yml -f compose.ai.yaml up --build
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+  cache:
+    image: valkey/valkey:8-alpine
+    command: ['valkey-server', '--maxmemory', '128mb', '--maxmemory-policy', 'allkeys-lru', '--save', '', '--appendonly', 'no']
+    ports: ['127.0.0.1:56379:6379']
+    healthcheck:
+      test: ['CMD', 'valkey-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  backend:
+    environment:
+      CACHE_ENABLED: 'true'
+      REDIS_URL: redis://cache:6379
+      CACHE_PREFIX: maua:development
+      RAG_BACKEND: ${RAG_BACKEND:-local}
+      EMBEDDING_MODEL_PATH: /app/models/semob-multilingual
+      JEV_SCOPE_ENABLED: ${JEV_SCOPE_ENABLED:-false}
+      JEV_API_KEY: ${JEV_API_KEY:-}
+      JEV_MODEL: ${JEV_MODEL:-jev-1.14.0}
+      JEV_TIMEOUT_SECONDS: ${JEV_TIMEOUT_SECONDS:-2}
+    depends_on:
+      cache:
+        condition: service_healthy

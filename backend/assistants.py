@@ -6,11 +6,13 @@ from pathlib import Path
 from typing import Protocol
 
 from backend.conversations import load_state, save_state
+from backend.scope_guardrail import ScopeAction, classify_scope
+from backend.semantic_rag import retrieve_chunks
 from semob_ai.conversation.models import ConversationResponse
 from semob_ai.conversation.service import ConversationEngine
 from semob_ai.guardrails.scope import is_conversational_message
-from semob_ai.rag import LocalRagIndex
 from semob_ai.analytics.query_plan import DatePeriod
+from semob_ai.conversation.service import SCOPE_REFUSAL
 
 
 class AssistantMode(str, Enum):
@@ -62,6 +64,17 @@ class CMobAssistant:
         default_period: DatePeriod | None = None,
     ) -> PreparedAssistantResponse:
         state = await load_state(user_id, conversation_id, assistant_mode=self.mode.value)
+        scope = await classify_scope(question, state, history)
+        if scope != ScopeAction.IN_SCOPE:
+            return PreparedAssistantResponse(
+                mode=self.mode,
+                kind="out_of_scope" if scope == ScopeAction.OUT_OF_SCOPE else "clarification",
+                answer=SCOPE_REFUSAL if scope == ScopeAction.OUT_OF_SCOPE else (
+                    "Você quer analisar qual indicador ou assunto do SEMOB? "
+                    "Me conte o objetivo e, se for uma comparação, o período."
+                ),
+                local_only=True,
+            )
         try:
             conversation = self.engine.handle(
                 user_id,
@@ -106,7 +119,7 @@ class CMobAssistant:
         social = is_conversational_message(question)
         chunks = []
         if not social and conversation.kind != "analytics":
-            chunks = LocalRagIndex(self.rag_database).search(rag_query, limit=4)
+            chunks = await retrieve_chunks(rag_query, limit=4, local_database=self.rag_database)
 
         context_parts = [conversation.llm_context] if conversation.llm_context else []
         if social:

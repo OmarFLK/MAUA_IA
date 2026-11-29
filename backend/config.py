@@ -13,6 +13,18 @@ class Settings(BaseSettings):
     baro_model: str = "google/gemma-3-27b"
     baro_supports_thinking: bool = False
     baro_timeout_seconds: float = 120.0
+    jev_scope_enabled: bool = False
+    jev_api_key: str = Field(default="", repr=False)
+    jev_model: str = "jev-1.14.0"
+    jev_timeout_seconds: float = Field(default=2.0, ge=0.1, le=10)
+    jev_scope_min_probability: float = Field(default=0.8, ge=0.5, le=1)
+    cache_enabled: bool = False
+    redis_url: str = Field(default="", repr=False)
+    cache_prefix: str = Field(default="maua:production", pattern=r"^[a-zA-Z0-9:_-]{1,80}$")
+    cache_timeout_ms: int = Field(default=250, ge=10, le=2000)
+    cache_max_bytes: int = Field(default=524288, ge=1024, le=2097152)
+    rag_backend: str = Field(default="local", pattern=r"^(local|pgvector)$")
+    embedding_model_path: str = "models/semob-multilingual"
     allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     database_url: str = ""

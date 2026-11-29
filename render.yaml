@@ -31,3 +31,23 @@ services:
         value: production
       - key: SEED_TEST_USERS
         value: "false"
+      - key: CACHE_ENABLED
+        value: "false"
+      - key: CACHE_PREFIX
+        value: maua:production
+      - key: CACHE_TIMEOUT_MS
+        value: "250"
+      - key: REDIS_URL
+        sync: false
+      - key: RAG_BACKEND
+        value: local
+      - key: EMBEDDING_MODEL_PATH
+        value: /app/models/semob-multilingual
+      - key: JEV_SCOPE_ENABLED
+        value: "false"
+      - key: JEV_API_KEY
+        sync: false
+      - key: JEV_MODEL
+        value: jev-1.14.0
+      - key: JEV_TIMEOUT_SECONDS
+        value: "2"
