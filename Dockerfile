@@ -17,14 +17,14 @@ COPY backend ./backend
 COPY semob_ai ./semob_ai
 COPY prompts ./prompts
 COPY knowledge ./knowledge
-COPY scripts/__init__.py scripts/index_documents.py scripts/build_cmob_data.py scripts/prepare_embedding_model.py scripts/index_semantic_documents.py ./scripts/
+COPY scripts/__init__.py scripts/index_documents.py scripts/build_cmob_data.py scripts/prepare_embedding_model.py scripts/index_semantic_documents.py scripts/check_encoder_memory.py ./scripts/
 COPY migrations ./migrations
 COPY data/public ./data/public
 
 RUN mkdir -p /app/data/database \
     && python -m scripts.build_cmob_data \
     && python -m scripts.index_documents \
-    && python -m scripts.prepare_embedding_model --revision faf4aa4225822f3bc6376869cb1164e8e3feedd0 \
+    && python -m scripts.prepare_embedding_model \
     && chown -R app:app /app
 USER app
 

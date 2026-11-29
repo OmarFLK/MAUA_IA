@@ -32,10 +32,14 @@ jobs:
           python -m scripts.build_cmob_data
           python -m scripts.index_documents
       - name: Prepare pinned encoder
-        run: python -m scripts.prepare_embedding_model --revision faf4aa4225822f3bc6376869cb1164e8e3feedd0
+        run: python -m scripts.prepare_embedding_model
       - name: Test real engines and simulated model providers
         run: python -m pytest backend tests -q
         env:
           SEMOB_TEST_REDIS_URL: redis://127.0.0.1:6379
           SEMOB_TEST_RAG_DATABASE_URL: postgresql+asyncpg://postgres:synthetic-ci-password@127.0.0.1:5432/postgres
           SEMOB_TEST_MODEL_PATH: models/semob-multilingual
+      - name: Verify production image under the Free memory limit
+        run: |
+          docker build -t maua-free .
+          docker run --rm --memory=512m --memory-swap=512m -e JWT_SECRET=synthetic-memory-test-secret-with-at-least-32-characters maua-free python -m scripts.check_encoder_memory

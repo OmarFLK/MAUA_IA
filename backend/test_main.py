@@ -189,6 +189,32 @@ def test_ready_requires_active_corpus_when_vector_backend_is_enabled(client, mon
     assert client.get('/api/ready').status_code == 200
 
 
+def test_ready_rejects_active_corpus_with_invalid_encoder_weights(client, monkeypatch, tmp_path):
+    import hashlib
+    from backend import main, semantic_rag
+    from semob_ai.rag.semantic import SemanticEncoder, MODEL, DIMENSIONS, PIPELINE
+    (tmp_path / 'tokenizer.json').write_text('{}')
+    (tmp_path / 'weights.onnx').write_bytes(b'modified weights')
+    manifest = {'model': MODEL, 'dimensions': DIMENSIONS, 'pipeline': PIPELINE,
+        'revision': '0' * 40, 'files': {
+            'tokenizer.json': hashlib.sha256(b'{}').hexdigest(),
+            'weights.onnx': hashlib.sha256(b'original weights').hexdigest(),
+        }}
+    (tmp_path / 'embedding-manifest.json').write_text(json.dumps(manifest))
+    current = SemanticEncoder(tmp_path)
+    monkeypatch.setattr(main.settings, 'rag_backend', 'pgvector')
+    monkeypatch.setattr(semantic_rag, '_encoder', current)
+    monkeypatch.setattr(semantic_rag, '_preparation', None)
+    async def active(): return {'id': 'synthetic', 'encoder': current.fingerprint}
+    monkeypatch.setattr(semantic_rag, 'active_corpus', active)
+    for _ in range(2):
+        response = client.get('/api/ready')
+        assert response.status_code == 503
+        assert response.json()['database_ready'] is True
+        assert response.json()['semantic_ready'] is False
+    assert not current.ready
+
+
 @pytest.fixture()
 def integration_headers(monkeypatch):
     import hashlib
@@ -208,6 +234,8 @@ def test_integration_requires_dedicated_key_and_cannot_access_accounts(client, i
     status_response = client.get('/api/integrations/semob/status', headers=integration_headers)
     assert status_response.status_code == 200
     assert status_response.json()['assistant'] == 'cmob'
+    assert status_response.json()['scope_guardrail'] == 'local_policy'
+    assert 'enabled' in status_response.json()['cache']
     assert integration_headers['Authorization'] not in status_response.text
     monkeypatch.setattr(main.settings, 'semob_integration_key_sha256', '')
     assert client.get('/api/integrations/semob/status', headers=integration_headers).status_code == 503

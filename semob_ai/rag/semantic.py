@@ -8,9 +8,12 @@ from pathlib import Path
 
 import numpy as np
 
-MODEL = 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2'
+MODEL = 'Xenova/paraphrase-multilingual-MiniLM-L12-v2'
 DIMENSIONS = 384
-PIPELINE = 'fastembed-0.7.4:minilm-multilingual:mean-normalized:v1'
+PIPELINE = 'ort-1.32.0:minilm-int8:sentencepiece-0.2.1:literal-specials:max128:mean-normalized:v2'
+REVISION = '2c4055b12046f11709e9df2c122e59ffbdc2f900'
+TOKENIZER_REPOSITORY = 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2'
+TOKENIZER_REVISION = 'e8f8c211226b894fcb81acc59f3b34ba3efd5f42'
 
 
 class SemanticEncoder:
@@ -30,7 +33,18 @@ class SemanticEncoder:
                 raise ValueError('Missing or unsafe model artifact')
         self.fingerprint = hashlib.sha256(json.dumps(self.manifest, sort_keys=True).encode()).hexdigest()
         self._model = None
+        self._tokenizer = None
         self._lock = threading.Lock()
+        self._ready = False
+
+    @property
+    def ready(self) -> bool:
+        return self._ready
+
+    def prepare(self) -> None:
+        """Verify weights, load the runtime and validate one actual embedding."""
+        if not self._ready:
+            self.encode(['Verificação de prontidão da base de conhecimento.'])
 
     def encode(self, texts: list[str]) -> list[list[float]]:
         with self._lock:
@@ -43,10 +57,23 @@ class SemanticEncoder:
                             digest.update(block)
                     if digest.hexdigest() != expected:
                         raise ValueError('Model artifact checksum mismatch')
-                from fastembed import TextEmbedding
-                self._model = TextEmbedding(MODEL, specific_model_path=str(self.directory),
-                    local_files_only=True, threads=1, providers=['CPUExecutionProvider'])
-            rows = list(self._model.embed(texts, batch_size=16))
+                import onnxruntime as ort
+                import sentencepiece as spm
+                # SentencePiece avoids retaining a second, large tokenizer vocabulary.
+                self._tokenizer = spm.SentencePieceProcessor(model_file=str(self.directory / 'sentencepiece.bpe.model'))
+                options = ort.SessionOptions()
+                options.intra_op_num_threads = options.inter_op_num_threads = 1
+                options.enable_cpu_mem_arena = False
+                self._model = ort.InferenceSession(str(self.directory / 'onnx/model_int8.onnx'),
+                    sess_options=options, providers=['CPUExecutionProvider'])
+            rows = []
+            # One sequence at a time bounds activations independently of caller batch size.
+            for value in texts:
+                pieces = self._tokenizer.encode(value, out_type=int)[:126]
+                ids = np.asarray([[0] + [piece + 1 if piece else 3 for piece in pieces] + [2]], dtype=np.int64)
+                inputs = {'input_ids': ids, 'attention_mask': np.ones_like(ids), 'token_type_ids': np.zeros_like(ids)}
+                hidden = self._model.run(['last_hidden_state'], {item.name: inputs[item.name] for item in self._model.get_inputs()})[0]
+                rows.append(hidden[0].mean(axis=0))
         result = []
         for row in rows:
             vector = np.asarray(row, dtype=np.float32)
@@ -54,14 +81,16 @@ class SemanticEncoder:
             if vector.shape != (DIMENSIONS,) or not np.isfinite(vector).all() or norm == 0:
                 raise ValueError('Invalid semantic embedding')
             result.append((vector / norm).tolist())
+        if result:
+            self._ready = True
         return result
 
     def chunks(self, text: str, size: int = 120, overlap: int = 20) -> list[str]:
-        from tokenizers import Tokenizer
-        tokenizer = Tokenizer.from_file(str(self.directory / 'tokenizer.json'))
-        tokenizer.no_truncation()
-        tokenizer.no_padding()
-        offsets = tokenizer.encode(text, add_special_tokens=False).offsets
+        import sentencepiece as spm
+        if not 0 <= overlap < size <= 126:
+            raise ValueError('Invalid chunk token limits')
+        tokenizer = spm.SentencePieceProcessor(model_file=str(self.directory / 'sentencepiece.bpe.model'))
+        offsets = [(piece.begin, piece.end) for piece in tokenizer.encode(text, out_type='immutable_proto').pieces]
         result = []
         for start in range(0, len(offsets), size - overlap):
             group = offsets[start:start + size]

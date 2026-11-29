@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 NAMESPACE = 'semob'
 _encoder: SemanticEncoder | None = None
 _inflight: dict[str, asyncio.Task] = {}
+_preparation: tuple[SemanticEncoder, asyncio.Task] | None = None
 
 
 def encoder() -> SemanticEncoder:
@@ -50,11 +51,25 @@ async def active_corpus() -> dict | None:
 
 
 async def rag_available() -> bool:
+    global _preparation
     if settings.rag_backend == 'local':
         return settings.semob_rag_file.is_file()
     try:
         corpus = await active_corpus()
-        return bool(corpus and corpus['encoder'] == encoder().fingerprint)
+        if not corpus:
+            return False
+        current = encoder()
+        if corpus['encoder'] != current.fingerprint:
+            return False
+        if not current.ready:
+            # Coalesce healthchecks and keep checksum/runtime work off the loop.
+            # Failed preparation stays unavailable until model replacement/restart.
+            if _preparation is None or _preparation[0] is not current:
+                task = asyncio.create_task(asyncio.to_thread(current.prepare))
+                task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+                _preparation = (current, task)
+            await asyncio.shield(_preparation[1])
+        return current.ready
     except Exception:
         return False
 
@@ -161,10 +176,13 @@ async def retrieve_chunks(question: str, limit: int = 4, local_database: Path | 
 
 
 async def close_rag():
-    global _encoder
+    global _encoder, _preparation
     tasks = list(_inflight.values())
+    if _preparation is not None:
+        tasks.append(_preparation[1])
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
     _inflight.clear()
     _encoder = None
+    _preparation = None

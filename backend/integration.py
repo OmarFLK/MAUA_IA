@@ -128,9 +128,14 @@ async def integration_user(external_id: str) -> User:
 @router.get("/status", dependencies=[Depends(require_integration_key)])
 async def integration_status() -> dict[str, Any]:
     from backend.semantic_rag import rag_available
+    from backend.cache import get_cache
     rag_ready = await rag_available()
     ready = database.database_ready and rag_ready and settings.semob_database_file.is_file()
-    return {"configured": ready and settings.configured, "assistant": "cmob", "rag_ready": rag_ready, "analytics_ready": settings.semob_database_file.is_file()}
+    return {"configured": ready and settings.configured, "assistant": "cmob", "rag_ready": rag_ready,
+        "analytics_ready": settings.semob_database_file.is_file(), "rag_backend": settings.rag_backend,
+        "scope_guardrail": "jev_with_local_policy" if settings.jev_scope_enabled else "local_policy",
+        "cache": {"enabled": settings.cache_enabled,
+            **{name: get_cache().metrics[name] for name in ['hit', 'miss', 'error']}}}
 
 
 @router.post("/chat", response_model=IntegrationChatResponse, dependencies=[Depends(require_integration_key)])

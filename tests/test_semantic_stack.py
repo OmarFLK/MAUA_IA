@@ -35,6 +35,49 @@ def test_rrf_is_deterministic_and_limits_document_duplicates():
             vector_sql(invalid)
 
 
+def test_concurrent_readiness_prepares_runtime_once_off_event_loop(monkeypatch):
+    import threading
+    import time
+    from backend import semantic_rag
+    from backend.config import settings
+    monkeypatch.setattr(settings, 'rag_backend', 'pgvector')
+    monkeypatch.setattr(semantic_rag, '_preparation', None)
+    owner_thread = threading.get_ident()
+    class Encoder:
+        fingerprint = 'synthetic-encoder'
+        ready = False
+        calls = 0
+        def prepare(self):
+            assert threading.get_ident() != owner_thread
+            self.calls += 1
+            time.sleep(.03)
+            self.ready = True
+    current = Encoder()
+    monkeypatch.setattr(semantic_rag, 'encoder', lambda: current)
+    async def active(): return {'id': 'synthetic', 'encoder': current.fingerprint}
+    monkeypatch.setattr(semantic_rag, 'active_corpus', active)
+    async def run():
+        assert all(await asyncio.gather(*(semantic_rag.rag_available() for _ in range(12))))
+        assert await semantic_rag.rag_available()
+        assert current.calls == 1
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(not os.environ.get('SEMOB_TEST_MODEL_PATH'), reason='Prepared encoder required')
+def test_real_encoder_handles_portuguese_unicode_and_bounded_sequences():
+    import numpy as np
+    from semob_ai.rag.semantic import SemanticEncoder
+    encoder = SemanticEncoder(Path(os.environ['SEMOB_TEST_MODEL_PATH']))
+    text = 'Quilometragem improdutiva é o deslocamento de ônibus sem passageiros. 🚍 '
+    chunks = encoder.chunks(text * 30)
+    assert len(chunks) > 1
+    assert all(value in text * 30 for value in chunks)
+    vectors = encoder.encode([text, 'ônibus ' * 2000, '', '<mask>'])
+    assert len(vectors) == 4
+    assert all(len(v) == 384 and np.isfinite(v).all() and abs(np.linalg.norm(v)-1) < 1e-5 for v in vectors)
+    assert encoder.ready
+
+
 def test_cache_failures_and_invalid_payloads_are_misses(monkeypatch):
     from backend.cache import JsonCache
     from backend.config import settings

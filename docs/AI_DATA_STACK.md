@@ -38,13 +38,13 @@ Use namespace de ambiente e serviço. Redis é descartável; sua indisponibilida
 
 `backend/semantic_rag.py`, `semob_ai/rag/semantic.py` e `migrations/rag/001_semantic.sql` implementam corpus versionado, busca lexical em português + vetorial exata e RRF. O índice é propriedade do MAUA_IA, no seu DATABASE_URL. MongoDB do SEMOB e DuckDB analítico não são substituídos.
 
-O encoder CPU/ONNX escolhido é `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`, em versão quantizada suportada pelo FastEmbed. O pipeline está fixado em FastEmbed 0.7.4, mean pooling e normalização. O artefato preparado registra revisão e hashes. A dimensão 384 sozinha não é compatibilidade: o fingerprint completo precisa coincidir com o corpus. Pesos não são baixados no caminho do chat. [Modelos FastEmbed](https://qdrant.github.io/fastembed/examples/Supported_Models/).
+O encoder CPU/ONNX usa os pesos INT8 de `Xenova/paraphrase-multilingual-MiniLM-L12-v2`, revisão `2c4055b12046f11709e9df2c122e59ffbdc2f900`. ONNX Runtime 1.32.0 executa uma sequência por vez, com até 128 tokens, mean pooling e normalização. SentencePiece 0.2.1 usa o tokenizador original com revisão fixa, mapeamento XLM-RoBERTa e interpreta marcadores especiais escritos pelo usuário como texto literal. Isso reduz a memória em relação à variante anterior e evita carregar dois vocabulários. O manifesto inclui as duas origens e hashes; qualquer troca exige reindexação. A dimensão 384 sozinha não estabelece compatibilidade. Pesos não são baixados no chat. [Artefato público](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2).
 
 Preparação local/staging, com DATABASE_URL de desenvolvimento e JWT_SECRET de teste fornecidos pelo ambiente:
 
 ```text
 python -m pip install -r requirements-rag.txt
-python -m scripts.prepare_embedding_model --revision faf4aa4225822f3bc6376869cb1164e8e3feedd0
+python -m scripts.prepare_embedding_model
 python -m scripts.index_semantic_documents --migrate --documents knowledge --source-dataset-id ID_REAL_DA_FONTE
 ```
 
@@ -61,7 +61,7 @@ Busca vetorial é exata inicialmente. HNSW pode ser adicionado por migration e b
 
 ## Docker e deploy
 
-O Dockerfile instala os extras RAG e prepara a revisão fixada do modelo durante o build. Isso aumenta o tamanho da imagem; o encoder só é carregado quando usado. Meça RAM/CPU no plano real antes da habilitação. Não há garantia de caber em um plano de 512 MB junto dos demais componentes.
+O Dockerfile instala os extras RAG e prepara as revisões fixadas durante o build; o encoder só é carregado quando usado. O workflow testa a imagem com limite real de 512 MiB, executando imports da API, encoder e consulta analítica. O teste exige pico inferior a 470 MiB para reservar memória. A prontidão verifica hashes e uma inferência real fora do event loop. Isso não substitui monitoramento do tráfego concorrente em produção.
 
 O override `compose.ai.yaml` fornece pgvector e Valkey localmente:
 
