@@ -6,6 +6,8 @@ SEMOB Flutter → Dart/Shelf (`POST /api/v1/assistant`) → `backend/integration
 
 Antes desta alteração já existia a política `check_scope` em `semob_ai/guardrails/scope.py`, aplicada por `ConversationEngine.handle`. Ela permite transporte, análise de dados, apoio ao trabalho e conversas de ajuda. Foi reaproveitada, inclusive como fallback e recusa explícita prioritária. Controle de acesso não é delegado a nenhum modelo.
 
+Com Jev desligado ou indisponível, continuações contendo somente período, como “e no mês passado?”, pedem esclarecimento quando não existe estado analítico anterior. “Explique melhor” também pede assunto quando a conversa está vazia. Essas decisões locais retornam antes de análise, recuperação ou chamada ao Barô; continuações de uma análise existente permanecem permitidas.
+
 ## Jev
 
 `backend/scope_guardrail.py` chama `POST https://api.typesafe.ai/v1/systemone` com Bearer e uma Choice de três opções. Envia somente mensagem e um resumo limitado do assunto anterior, sem resultados, trechos, respostas completas, IDs, cookies ou chaves. O contexto é carregado pela sessão autorizada, não por parâmetros de identidade do navegador.

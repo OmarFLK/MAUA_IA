@@ -176,6 +176,49 @@ def test_jev_does_not_send_old_topic_for_standalone_messages():
         assert 'privado' not in json.dumps(payload)
 
 
+@pytest.mark.parametrize('question', ['E no mês passado?', 'E em julho de 2026?', 'Explique melhor.'])
+def test_local_guardrail_clarifies_orphan_followups_before_retrieval(client, integration_headers, monkeypatch, question):
+    from backend import main, assistants
+    monkeypatch.setattr(main.settings, 'jev_scope_enabled', False)
+    calls = []
+    async def retrieve(*args, **kwargs):
+        calls.append('retrieval')
+        return []
+    async def completion(*args, **kwargs):
+        calls.append('model')
+        yield main.ndjson({'type': 'delta', 'content': 'Resposta sintética.'})
+        yield main.ndjson({'type': 'done'})
+    monkeypatch.setattr(assistants, 'retrieve_chunks', retrieve)
+    monkeypatch.setattr(main, 'stream_completion', completion)
+    monkeypatch.setattr(main.settings, 'baro_api_key', 'synthetic')
+    response = client.post('/api/integrations/semob/chat', headers=integration_headers, json={
+        'message': question, 'user_id': 'local-orphan-' + uuid.uuid4().hex,
+        'conversation_id': 'orphan', 'context': {'period': '2026-08'},
+    })
+    assert response.status_code == 200
+    assert response.json()['kind'] == 'clarification'
+    assert response.json()['sources'] == []
+    assert calls == []
+
+
+def test_local_followup_keeps_analytics_context_isolated_by_owner(client, integration_headers, monkeypatch):
+    from backend import main, assistants
+    monkeypatch.setattr(main.settings, 'jev_scope_enabled', False)
+    async def forbidden(*args, **kwargs):
+        raise AssertionError('Local analytical followup must not retrieve documents')
+    monkeypatch.setattr(assistants, 'retrieve_chunks', forbidden)
+    payload = {'message': 'Quantas viagens em agosto de 2026?', 'user_id': 'local-context-' + uuid.uuid4().hex,
+        'conversation_id': 'context', 'context': {'period': '2026-08'}}
+    first = client.post('/api/integrations/semob/chat', headers=integration_headers, json=payload)
+    assert first.status_code == 200 and first.json()['kind'] == 'analytics'
+    payload['message'] = 'E no mês passado?'
+    followup = client.post('/api/integrations/semob/chat', headers=integration_headers, json=payload)
+    assert followup.status_code == 200 and followup.json()['kind'] == 'analytics'
+    payload['user_id'] = 'local-context-other-' + uuid.uuid4().hex
+    other = client.post('/api/integrations/semob/chat', headers=integration_headers, json=payload)
+    assert other.status_code == 200 and other.json()['kind'] == 'clarification'
+
+
 def test_ready_requires_active_corpus_when_vector_backend_is_enabled(client, monkeypatch):
     from backend import main, semantic_rag
     monkeypatch.setattr(main.settings, 'rag_backend', 'pgvector')

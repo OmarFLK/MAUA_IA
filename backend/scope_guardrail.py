@@ -29,6 +29,18 @@ class ScopeAction(str, Enum):
     AMBIGUOUS = "ambiguous"
 
 
+def _orphan_followup(question: str, state: ConversationState, history: list[dict[str, str]]) -> bool:
+    plain = ''.join(char for char in unicodedata.normalize('NFKD', question.casefold()) if not unicodedata.combining(char)).strip()
+    months = 'janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro'
+    period_only = re.fullmatch(
+        rf'(?:e\s+)?(?:(?:no|do)\s+mes\s+(?:passado|anterior|seguinte|atual)|em\s+(?:{months})(?:\s+de\s+\d{{4}})?)\W*', plain)
+    if period_only and not state.has_analytics_context:
+        return True
+    has_topic = state.has_analytics_context or bool(state.last_user_question) or any(
+        item.get('role') == 'user' and item.get('content', '').strip() for item in history)
+    return not has_topic and bool(re.fullmatch(r'(?:explique melhor|mais detalhes|continue)\W*', plain))
+
+
 class JevScopeAnswer(BaseModel):
     type: Literal["choice"]
     choice: ScopeAction
@@ -104,11 +116,12 @@ async def classify_scope(question: str, state: ConversationState, history: list[
     local = check_scope(question, context_active=state.has_analytics_context)
     if not local.allowed:
         return ScopeAction.OUT_OF_SCOPE
+    fallback = ScopeAction.AMBIGUOUS if _orphan_followup(question, state, history) else ScopeAction.IN_SCOPE
     if not settings.jev_scope_enabled:
-        return ScopeAction.IN_SCOPE
+        return fallback
     if not settings.jev_api_key.strip():
         logger.warning("Jev scope unavailable: missing server key; using local policy")
-        return ScopeAction.IN_SCOPE
+        return fallback
     try:
         async with asyncio.timeout(settings.jev_timeout_seconds):
             async with httpx.AsyncClient(timeout=settings.jev_timeout_seconds) as client:
@@ -125,4 +138,4 @@ async def classify_scope(question: str, state: ConversationState, history: list[
         return answer.choice
     except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError) as exc:
         logger.warning("Jev scope fallback to local policy (%s)", type(exc).__name__)
-        return ScopeAction.IN_SCOPE
+        return fallback
